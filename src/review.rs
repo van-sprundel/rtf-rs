@@ -225,10 +225,24 @@ fn direct_dependencies<'a>(symbol: &Symbol, symbols: &'a [Symbol]) -> Vec<&'a Sy
         .iter()
         .filter(|candidate| {
             candidate.key() != symbol.key()
+                && candidate.project == symbol.project
+                && (is_test_path(&symbol.path) || !is_test_path(&candidate.path))
                 && calls.contains(candidate.name.as_str())
                 && is_resolvable_dependency(candidate)
         })
         .collect()
+}
+
+fn is_test_path(path: &str) -> bool {
+    path.contains("/spec/")
+        || path.contains("/test/")
+        || path.contains("/tests/")
+        || path.contains("/__tests__/")
+        || path.ends_with("_spec.rb")
+        || path.ends_with(".test.ts")
+        || path.ends_with(".test.tsx")
+        || path.ends_with(".spec.ts")
+        || path.ends_with(".spec.tsx")
 }
 
 fn is_resolvable_dependency(symbol: &Symbol) -> bool {

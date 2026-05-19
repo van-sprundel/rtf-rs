@@ -8,6 +8,7 @@ pub struct TreeSitterDefinition {
     pub language: Language,
     pub unit_query: &'static str,
     pub kind_from_node: fn(&str) -> &'static str,
+    pub allow_bang_calls: bool,
 }
 
 pub fn scan_tree_sitter(
@@ -55,8 +56,9 @@ pub fn scan_tree_sitter(
             continue;
         }
         let snippet = &text[unit.byte_range()];
-        let local_names = extract_named_declarations(snippet);
         let unit_name = text[name.byte_range()].to_string();
+        let mut local_names = extract_named_declarations(snippet);
+        collect_local_binding_names(unit, text, &mut local_names);
         let mut symbol = Symbol {
             project: project.to_string(),
             path: rel_path.to_string(),
@@ -66,7 +68,12 @@ pub fn scan_tree_sitter(
             start_line: unit.start_position().row + 1,
             end_line: unit.end_position().row + 1,
             body_hash: hash_body(snippet),
-            calls: external_calls(snippet, &unit_name, &local_names),
+            calls: external_calls(
+                snippet,
+                &unit_name,
+                &local_names,
+                definition.allow_bang_calls,
+            ),
         };
         symbol.scope = scope_for(unit, text, definition);
         symbols.push(symbol);
@@ -74,8 +81,13 @@ pub fn scan_tree_sitter(
     Ok(symbols)
 }
 
-fn external_calls(snippet: &str, unit_name: &str, local_names: &BTreeSet<String>) -> Vec<String> {
-    extract_calls(snippet)
+fn external_calls(
+    snippet: &str,
+    unit_name: &str,
+    local_names: &BTreeSet<String>,
+    allow_bang_calls: bool,
+) -> Vec<String> {
+    extract_calls(snippet, allow_bang_calls)
         .into_iter()
         .filter(|call| call != unit_name && !local_names.contains(call))
         .collect()
@@ -91,6 +103,78 @@ fn has_function_ancestor(unit: Node, definition: &TreeSitterDefinition) -> bool 
         parent = node.parent();
     }
     false
+}
+
+fn collect_local_binding_names(unit: Node, text: &str, names: &mut BTreeSet<String>) {
+    if is_parameter_node(unit) {
+        collect_identifier_names(unit, text, names);
+    }
+    if unit.kind() == "arrow_function" {
+        collect_arrow_parameter_names(unit, text, names);
+    }
+    if is_local_definition_node(unit)
+        && let Some(name) = child_name(unit, text)
+    {
+        names.insert(name);
+    }
+    if unit.kind() == "variable_declarator"
+        && let Some(name) = unit.child_by_field_name("name")
+    {
+        collect_identifier_names(name, text, names);
+    }
+
+    let mut cursor = unit.walk();
+    for child in unit.children(&mut cursor) {
+        collect_local_binding_names(child, text, names);
+    }
+}
+
+fn collect_arrow_parameter_names(unit: Node, text: &str, names: &mut BTreeSet<String>) {
+    let mut cursor = unit.walk();
+    for child in unit.children(&mut cursor) {
+        if child.kind() == "=>" {
+            return;
+        }
+        if is_binding_identifier(child) {
+            names.insert(text[child.byte_range()].to_string());
+        }
+    }
+}
+
+fn is_parameter_node(node: Node) -> bool {
+    matches!(
+        node.kind(),
+        "formal_parameters" | "parameters" | "method_parameters" | "block_parameters"
+    )
+}
+
+fn is_local_definition_node(node: Node) -> bool {
+    matches!(
+        node.kind(),
+        "function_declaration"
+            | "generator_function_declaration"
+            | "method"
+            | "method_definition"
+            | "singleton_method"
+    )
+}
+
+fn collect_identifier_names(node: Node, text: &str, names: &mut BTreeSet<String>) {
+    if is_binding_identifier(node) {
+        names.insert(text[node.byte_range()].to_string());
+    }
+
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        collect_identifier_names(child, text, names);
+    }
+}
+
+fn is_binding_identifier(node: Node) -> bool {
+    matches!(
+        node.kind(),
+        "identifier" | "shorthand_property_identifier_pattern" | "property_identifier" | "constant"
+    )
 }
 
 fn scope_for(unit: Node, text: &str, definition: &TreeSitterDefinition) -> String {
@@ -112,7 +196,15 @@ fn scope_for(unit: Node, text: &str, definition: &TreeSitterDefinition) -> Strin
 fn child_name(node: Node, text: &str) -> Option<String> {
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        if matches!(child.kind(), "identifier" | "constant" | "scope_resolution") {
+        if matches!(
+            child.kind(),
+            "identifier"
+                | "constant"
+                | "scope_resolution"
+                | "property_identifier"
+                | "private_property_identifier"
+                | "type_identifier"
+        ) {
             return Some(text[child.byte_range()].to_string());
         }
     }

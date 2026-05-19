@@ -14,6 +14,7 @@ impl crate::scanner::LanguageScanner for JavaScriptLikeScanner {
             language: language_for_path(rel_path),
             unit_query: query_for_path(rel_path),
             kind_from_node: js_kind_from_node,
+            allow_bang_calls: false,
         };
         scan_tree_sitter(&definition, project, rel_path, text).map(dedupe_symbols)
     }

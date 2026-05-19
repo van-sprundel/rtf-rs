@@ -14,6 +14,7 @@ impl crate::scanner::LanguageScanner for RubyScanner {
             language: tree_sitter_ruby::LANGUAGE.into(),
             unit_query: RUBY_REVIEW_UNITS_QUERY,
             kind_from_node: ruby_kind_from_node,
+            allow_bang_calls: true,
         };
         scan_tree_sitter(&definition, project, rel_path, text).map(dedupe_symbols)
     }

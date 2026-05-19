@@ -416,6 +416,108 @@ mod tests {
     }
 
     #[test]
+    fn dependency_resolution_stays_inside_detected_project() {
+        let root = temp_root("multi-project");
+        let app_one = root.join("app-one");
+        let app_two = root.join("app-two");
+        fs::create_dir_all(app_one.join("src")).unwrap();
+        fs::create_dir_all(app_two.join("src")).unwrap();
+        fs::write(app_one.join("package.json"), "{}").unwrap();
+        fs::write(app_two.join("package.json"), "{}").unwrap();
+        fs::write(
+            app_one.join("src/component.tsx"),
+            "export function RefreshToken() {\n  return null;\n}\n\nexport function attemptTokenRefresh() {\n  return RefreshToken();\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            app_two.join("src/auth.ts"),
+            "export function RefreshToken() {\n  return null;\n}\n",
+        )
+        .unwrap();
+        let db = root.join("state.sqlite3");
+
+        run(vec![
+            "--db".into(),
+            db.display().to_string(),
+            "scan".into(),
+            root.display().to_string(),
+        ])
+        .unwrap();
+        let blocked = all_review_items(&db, &root)
+            .unwrap()
+            .into_iter()
+            .find(|item| item.symbol.name == "attemptTokenRefresh")
+            .unwrap();
+
+        assert_eq!(blocked.status, Status::Blocked);
+        assert!(blocked.reason.contains("app-one/src/component.tsx:1"));
+        assert!(!blocked.reason.contains("app-two/src/auth.ts"));
+    }
+
+    #[test]
+    fn production_symbols_ignore_test_helper_dependencies() {
+        let root = temp_root("test-helper");
+        let app = root.join("app");
+        fs::create_dir_all(app.join("src")).unwrap();
+        fs::create_dir_all(app.join("spec")).unwrap();
+        fs::write(app.join("package.json"), "{}").unwrap();
+        fs::write(
+            app.join("src/migration.ts"),
+            "export function Migration() {\n  quote('value');\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            app.join("spec/helper.test.ts"),
+            "export function quote() {\n  return null;\n}\n",
+        )
+        .unwrap();
+        let db = root.join("state.sqlite3");
+
+        run(vec![
+            "--db".into(),
+            db.display().to_string(),
+            "scan".into(),
+            root.display().to_string(),
+        ])
+        .unwrap();
+        let item = all_review_items(&db, &root)
+            .unwrap()
+            .into_iter()
+            .find(|item| item.symbol.name == "Migration")
+            .unwrap();
+
+        assert_eq!(item.status, Status::Unreviewed);
+    }
+
+    #[test]
+    fn ruby_bang_calls_keep_their_name() {
+        let root = temp_root("ruby-bang");
+        let source = root.join("app/service.rb");
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(
+            &source,
+            "class Service\n  def call\n    persist!\n  end\n\n  def persist!\n    true\n  end\nend\n",
+        )
+        .unwrap();
+        let db = root.join("state.sqlite3");
+
+        run(vec![
+            "--db".into(),
+            db.display().to_string(),
+            "scan".into(),
+            root.display().to_string(),
+        ])
+        .unwrap();
+        let item = all_review_items(&db, &root)
+            .unwrap()
+            .into_iter()
+            .find(|item| item.symbol.display_name() == "Service.call")
+            .unwrap();
+
+        assert!(item.symbol.calls.contains(&"persist!".to_string()));
+    }
+
+    #[test]
     fn local_lambdas_do_not_block_parent_review() {
         let root = temp_root("local-lambda");
         let source = root.join("src/local.ts");
@@ -482,7 +584,7 @@ mod tests {
         fs::create_dir_all(source.parent().unwrap()).unwrap();
         fs::write(
             &source,
-            "export default function useClickOutside(ref, onOutsideClick) {\n  const handlePointerDown = (event) => {\n    onOutsideClick(event);\n  };\n\n  document.addEventListener('mousedown', handlePointerDown);\n}\n",
+            "function onOutsideClick() {\n  return false;\n}\n\nexport default function useClickOutside(ref, onOutsideClick) {\n  const handlePointerDown = (event) => {\n    onOutsideClick(event);\n  };\n\n  document.addEventListener('mousedown', handlePointerDown);\n}\n",
         )
         .unwrap();
         let db = root.join("state.sqlite3");
@@ -498,7 +600,37 @@ mod tests {
             "--db".into(),
             db.display().to_string(),
             "mark".into(),
-            "src/useClickOutside.js:1".into(),
+            "src/useClickOutside.js:5".into(),
+            root.display().to_string(),
+        ])
+        .unwrap();
+        assert_eq!(count_status(&db, &root, Status::Reviewed), 1);
+    }
+
+    #[test]
+    fn local_bindings_do_not_become_external_dependencies() {
+        let root = temp_root("local-bindings");
+        let source = root.join("src/Component.jsx");
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(
+            &source,
+            "function setLoading() {\n  return false;\n}\n\nexport function Component({ externalSetData }) {\n  const [loading, setLoading] = useState(false);\n  setLoading(true);\n  externalSetData([]);\n  return loading;\n}\n",
+        )
+        .unwrap();
+        let db = root.join("state.sqlite3");
+
+        run(vec![
+            "--db".into(),
+            db.display().to_string(),
+            "scan".into(),
+            root.display().to_string(),
+        ])
+        .unwrap();
+        run(vec![
+            "--db".into(),
+            db.display().to_string(),
+            "mark".into(),
+            "src/Component.jsx:5".into(),
             root.display().to_string(),
         ])
         .unwrap();

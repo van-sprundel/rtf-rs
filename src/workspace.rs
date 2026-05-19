@@ -17,6 +17,7 @@ const IGNORED_DIRS: &[&str] = &[
     "coverage",
     "data",
     "dist",
+    "generated",
     "log",
     "mysql",
     "node_modules",
@@ -144,6 +145,9 @@ fn is_ignored_dir(relative: &Path) -> bool {
 }
 
 fn is_supported_file(path: &Path, supported_extensions: &[&str]) -> bool {
+    if path.to_string_lossy().ends_with(".d.ts") {
+        return false;
+    }
     path.extension()
         .and_then(OsStr::to_str)
         .map(|extension| supported_extensions.contains(&extension))

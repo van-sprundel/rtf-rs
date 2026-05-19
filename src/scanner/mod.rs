@@ -110,7 +110,7 @@ pub fn dedupe_symbols(symbols: Vec<Symbol>) -> Vec<Symbol> {
     by_identity.into_values().collect()
 }
 
-pub fn extract_calls(text: &str) -> Vec<String> {
+pub fn extract_calls(text: &str, allow_bang_calls: bool) -> Vec<String> {
     let ignored: BTreeSet<&str> = [
         "async",
         "case",
@@ -144,17 +144,22 @@ pub fn extract_calls(text: &str) -> Vec<String> {
             while i < chars.len() && is_identifier_continue(chars[i]) {
                 i += 1;
             }
-            let name: String = chars[start..i].iter().collect();
+            let mut name: String = chars[start..i].iter().collect();
             let mut j = i;
             while j < chars.len() && chars[j].is_whitespace() {
                 j += 1;
             }
+            let is_call_delimiter =
+                j < chars.len() && (chars[j] == '(' || (allow_bang_calls && chars[j] == '!'));
             if j < chars.len()
-                && (chars[j] == '(' || chars[j] == '!')
+                && is_call_delimiter
                 && !ignored.contains(name.as_str())
                 && !is_ambient_call(&name)
                 && !has_receiver(&chars, start)
             {
+                if allow_bang_calls && chars[j] == '!' {
+                    name.push('!');
+                }
                 calls.insert(name);
             }
         } else {
@@ -194,13 +199,40 @@ fn previous_non_whitespace(chars: &[char], before: usize) -> Option<usize> {
 fn is_ambient_call(name: &str) -> bool {
     matches!(
         name,
-        "addEventListener"
+        "AbortController"
+            | "Boolean"
+            | "CustomEvent"
+            | "Date"
+            | "Error"
+            | "Event"
+            | "EventSource"
+            | "FormData"
+            | "Map"
+            | "Math"
+            | "Number"
+            | "Promise"
+            | "RegExp"
+            | "ResizeObserver"
+            | "Set"
+            | "String"
+            | "URL"
+            | "URLSearchParams"
+            | "addEventListener"
             | "removeEventListener"
             | "setTimeout"
             | "clearTimeout"
             | "setInterval"
             | "clearInterval"
             | "fetch"
+            | "false"
+            | "isFinite"
+            | "isNaN"
+            | "null"
+            | "parseFloat"
+            | "parseInt"
+            | "requestAnimationFrame"
+            | "true"
+            | "undefined"
     ) || is_react_hook_name(name)
 }
 
@@ -263,8 +295,10 @@ mod tests {
             maybe?.close();
             Service::run();
             $this->save();
+            // do not treat comment text like code!
             const emptyRow = () => ({id: createRowId(), userId: null});
             "#,
+            false,
         );
 
         assert_eq!(calls, vec!["apiFetch", "createRowId", "transform"]);
