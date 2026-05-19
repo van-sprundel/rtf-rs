@@ -153,6 +153,7 @@ pub fn extract_calls(text: &str) -> Vec<String> {
                 && (chars[j] == '(' || chars[j] == '!')
                 && !ignored.contains(name.as_str())
                 && !is_ambient_call(&name)
+                && !has_receiver(&chars, start)
             {
                 calls.insert(name);
             }
@@ -161,6 +162,33 @@ pub fn extract_calls(text: &str) -> Vec<String> {
         }
     }
     calls.into_iter().collect()
+}
+
+fn has_receiver(chars: &[char], identifier_start: usize) -> bool {
+    let Some(previous_index) = previous_non_whitespace(chars, identifier_start) else {
+        return false;
+    };
+    match chars[previous_index] {
+        '.' => true,
+        ':' => previous_non_whitespace(chars, previous_index)
+            .map(|index| chars[index] == ':')
+            .unwrap_or(false),
+        '>' => previous_non_whitespace(chars, previous_index)
+            .map(|index| chars[index] == '-')
+            .unwrap_or(false),
+        _ => false,
+    }
+}
+
+fn previous_non_whitespace(chars: &[char], before: usize) -> Option<usize> {
+    let mut index = before;
+    while index > 0 {
+        index -= 1;
+        if !chars[index].is_whitespace() {
+            return Some(index);
+        }
+    }
+    None
 }
 
 fn is_ambient_call(name: &str) -> bool {
@@ -219,4 +247,26 @@ fn is_identifier_start(char: char) -> bool {
 
 fn is_identifier_continue(char: char) -> bool {
     char.is_ascii_alphanumeric() || char == '_' || char == '$'
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extract_calls;
+
+    #[test]
+    fn extract_calls_ignores_receiver_methods() {
+        let calls = extract_calls(
+            r#"
+            apiFetch('/users');
+            response.json();
+            items.map(item => transform(item));
+            maybe?.close();
+            Service::run();
+            $this->save();
+            const emptyRow = () => ({id: createRowId(), userId: null});
+            "#,
+        );
+
+        assert_eq!(calls, vec!["apiFetch", "createRowId", "transform"]);
+    }
 }
