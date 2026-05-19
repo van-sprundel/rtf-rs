@@ -224,9 +224,15 @@ fn direct_dependencies<'a>(symbol: &Symbol, symbols: &'a [Symbol]) -> Vec<&'a Sy
     symbols
         .iter()
         .filter(|candidate| {
-            candidate.key() != symbol.key() && calls.contains(candidate.name.as_str())
+            candidate.key() != symbol.key()
+                && calls.contains(candidate.name.as_str())
+                && is_resolvable_dependency(candidate)
         })
         .collect()
+}
+
+fn is_resolvable_dependency(symbol: &Symbol) -> bool {
+    symbol.scope.is_empty() || matches!(symbol.kind.as_str(), "class" | "module")
 }
 
 fn review_status(

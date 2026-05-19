@@ -1,6 +1,7 @@
 use crate::model::Symbol;
-use crate::scanner::extract_calls;
+use crate::scanner::{extract_calls, extract_named_declarations};
 use crate::util::hash_body;
+use std::collections::BTreeSet;
 use tree_sitter::{Language, Node, Parser, Query, QueryCursor, StreamingIterator};
 
 pub struct TreeSitterDefinition {
@@ -54,21 +55,30 @@ pub fn scan_tree_sitter(
             continue;
         }
         let snippet = &text[unit.byte_range()];
+        let local_names = extract_named_declarations(snippet);
+        let unit_name = text[name.byte_range()].to_string();
         let mut symbol = Symbol {
             project: project.to_string(),
             path: rel_path.to_string(),
-            name: text[name.byte_range()].to_string(),
+            name: unit_name.clone(),
             kind: (definition.kind_from_node)(unit.kind()).to_string(),
             scope: String::new(),
             start_line: unit.start_position().row + 1,
             end_line: unit.end_position().row + 1,
             body_hash: hash_body(snippet),
-            calls: extract_calls(snippet),
+            calls: external_calls(snippet, &unit_name, &local_names),
         };
         symbol.scope = scope_for(unit, text, definition);
         symbols.push(symbol);
     }
     Ok(symbols)
+}
+
+fn external_calls(snippet: &str, unit_name: &str, local_names: &BTreeSet<String>) -> Vec<String> {
+    extract_calls(snippet)
+        .into_iter()
+        .filter(|call| call != unit_name && !local_names.contains(call))
+        .collect()
 }
 
 fn has_function_ancestor(unit: Node, definition: &TreeSitterDefinition) -> bool {

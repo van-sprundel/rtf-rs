@@ -112,8 +112,25 @@ pub fn dedupe_symbols(symbols: Vec<Symbol>) -> Vec<Symbol> {
 
 pub fn extract_calls(text: &str) -> Vec<String> {
     let ignored: BTreeSet<&str> = [
-        "case", "catch", "class", "def", "do", "else", "elsif", "for", "function", "if", "module",
-        "new", "return", "switch", "unless", "while",
+        "async",
+        "case",
+        "catch",
+        "class",
+        "constructor",
+        "def",
+        "do",
+        "else",
+        "elsif",
+        "for",
+        "function",
+        "if",
+        "module",
+        "new",
+        "return",
+        "super",
+        "switch",
+        "unless",
+        "while",
     ]
     .into_iter()
     .collect();
@@ -164,6 +181,36 @@ fn is_react_hook_name(name: &str) -> bool {
         return false;
     };
     !rest.is_empty() && rest.chars().next().is_some_and(char::is_uppercase)
+}
+
+pub fn extract_named_declarations(text: &str) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    let tokens = tokens(text);
+    for window in tokens.windows(2) {
+        if matches!(window[0].as_str(), "function" | "const" | "let" | "var") {
+            names.insert(window[1].clone());
+        }
+    }
+    names
+}
+
+fn tokens(text: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if is_identifier_start(chars[i]) {
+            let start = i;
+            i += 1;
+            while i < chars.len() && is_identifier_continue(chars[i]) {
+                i += 1;
+            }
+            tokens.push(chars[start..i].iter().collect());
+        } else {
+            i += 1;
+        }
+    }
+    tokens
 }
 
 fn is_identifier_start(char: char) -> bool {

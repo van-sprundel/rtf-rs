@@ -475,6 +475,35 @@ mod tests {
         .unwrap();
         assert_eq!(count_status(&db, &root, Status::Reviewed), 1);
     }
+    #[test]
+    fn local_callback_declarations_do_not_become_external_dependencies() {
+        let root = temp_root("local-callback");
+        let source = root.join("src/useClickOutside.js");
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(
+            &source,
+            "export default function useClickOutside(ref, onOutsideClick) {\n  const handlePointerDown = (event) => {\n    onOutsideClick(event);\n  };\n\n  document.addEventListener('mousedown', handlePointerDown);\n}\n",
+        )
+        .unwrap();
+        let db = root.join("state.sqlite3");
+
+        run(vec![
+            "--db".into(),
+            db.display().to_string(),
+            "scan".into(),
+            root.display().to_string(),
+        ])
+        .unwrap();
+        run(vec![
+            "--db".into(),
+            db.display().to_string(),
+            "mark".into(),
+            "src/useClickOutside.js:1".into(),
+            root.display().to_string(),
+        ])
+        .unwrap();
+        assert_eq!(count_status(&db, &root, Status::Reviewed), 1);
+    }
 
     fn temp_root(name: &str) -> PathBuf {
         let root = env::temp_dir().join(format!(
