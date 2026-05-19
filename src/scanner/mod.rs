@@ -3,7 +3,9 @@ mod ruby;
 mod tree_sitter_units;
 
 use crate::model::Symbol;
-use crate::workspace::{detect_projects, nearest_project, posix_path, source_files};
+use crate::workspace::{
+    detect_projects, is_skippable_io_error, nearest_project, posix_path, source_files,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
@@ -71,8 +73,11 @@ fn scan_file_with(
     project: &str,
     file: &Path,
 ) -> Result<Vec<Symbol>, String> {
-    let text = fs::read_to_string(file)
-        .map_err(|error| format!("cannot read {}: {error}", file.display()))?;
+    let text = match fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(error) if is_skippable_io_error(&error) => return Ok(Vec::new()),
+        Err(error) => return Err(format!("cannot read {}: {error}", file.display())),
+    };
     let rel_path = posix_path(file.strip_prefix(root).unwrap_or(file));
     let Some(extension) = file.extension().and_then(|extension| extension.to_str()) else {
         return Ok(Vec::new());

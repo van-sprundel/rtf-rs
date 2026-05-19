@@ -1,4 +1,5 @@
 mod cli;
+mod lsp;
 mod model;
 mod review;
 mod scanner;

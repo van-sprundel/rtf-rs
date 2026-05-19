@@ -226,6 +226,23 @@ pub fn save_review(
     tx.commit().map_err(storage_error)
 }
 
+pub fn delete_review(db: &Path, root: &Path, key: &str) -> Result<(), String> {
+    let mut conn = connect(db)?;
+    let tx = conn.transaction().map_err(storage_error)?;
+    let root_text = root.to_string_lossy().to_string();
+    tx.execute(
+        "delete from review_dependencies where root = ?1 and key = ?2",
+        params![root_text, key],
+    )
+    .map_err(storage_error)?;
+    tx.execute(
+        "delete from reviews where root = ?1 and key = ?2",
+        params![root_text, key],
+    )
+    .map_err(storage_error)?;
+    tx.commit().map_err(storage_error)
+}
+
 fn connect(db: &Path) -> Result<Connection, String> {
     if let Some(parent) = db.parent() {
         fs::create_dir_all(parent)

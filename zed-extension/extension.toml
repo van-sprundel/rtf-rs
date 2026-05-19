@@ -1,0 +1,27 @@
+id = "review-through-files"
+name = "Review Through Files"
+description = "Track manually reviewed code symbols across a workspace."
+version = "0.1.0"
+schema_version = 1
+authors = ["ramones"]
+repository = "https://github.com/ramones/review-through-files"
+
+[language_servers.review-through-files]
+name = "Review Through Files"
+languages = ["Ruby", "JavaScript", "TypeScript", "TSX"]
+
+[language_servers.review-through-files.language_ids]
+"Ruby" = "ruby"
+"JavaScript" = "javascript"
+"TypeScript" = "typescript"
+"TSX" = "typescriptreact"
+
+[[capabilities]]
+kind = "process:exec"
+command = "rtf"
+args = ["**"]
+
+[[capabilities]]
+kind = "process:exec"
+command = "review-through-files"
+args = ["**"]

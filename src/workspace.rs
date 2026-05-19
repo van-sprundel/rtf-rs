@@ -48,10 +48,17 @@ pub fn detect_projects(root: &Path) -> Result<Vec<PathBuf>, String> {
 pub fn source_files(root: &Path, supported_extensions: &[&str]) -> Result<Vec<PathBuf>, String> {
     let mut files = Vec::new();
     walk_dirs(root, root, &mut |path| {
-        for entry in fs::read_dir(path)
-            .map_err(|error| format!("cannot read {}: {error}", path.display()))?
-        {
-            let entry = entry.map_err(|error| error.to_string())?;
+        let entries = match fs::read_dir(path) {
+            Ok(entries) => entries,
+            Err(error) if is_skippable_io_error(&error) => return Ok(()),
+            Err(error) => return Err(format!("cannot read {}: {error}", path.display())),
+        };
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) if is_skippable_io_error(&error) => continue,
+                Err(error) => return Err(error.to_string()),
+            };
             let entry_path = entry.path();
             if entry_path.is_file() && is_supported_file(&entry_path, supported_extensions) {
                 files.push(entry_path);
@@ -60,6 +67,15 @@ pub fn source_files(root: &Path, supported_extensions: &[&str]) -> Result<Vec<Pa
         Ok(())
     })?;
     Ok(files)
+}
+
+pub fn is_skippable_io_error(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::NotFound
+            | std::io::ErrorKind::PermissionDenied
+            | std::io::ErrorKind::InvalidData
+    )
 }
 
 pub fn nearest_project(root: &Path, file: &Path, projects: &[PathBuf]) -> String {

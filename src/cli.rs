@@ -1,6 +1,7 @@
+use crate::lsp;
 use crate::review::{
-    explanation_json, mark_reviewed, next_review_item, print_explanation, print_status,
-    review_item_json, status_json, symbol_json,
+    explanation_json, mark_reviewed, mark_unreviewed, next_review_item, print_explanation,
+    print_status, review_item_json, status_json, symbol_json,
 };
 use crate::scanner::{scan_workspace, symbol_at};
 use crate::storage::{ensure_workspace, migrate, replace_symbols};
@@ -19,6 +20,15 @@ struct Args {
 pub fn run(argv: Vec<String>) -> Result<(), String> {
     let args = parse_args(argv)?;
     match args.command.as_str() {
+        "lsp" => {
+            let root = args
+                .command_args
+                .first()
+                .map(PathBuf::from)
+                .map(normalize_root)
+                .transpose()?;
+            lsp::run(root, args.db)?;
+        }
         "init" => {
             let root = arg_root(&args.command_args, 0)?;
             let db = args.db.unwrap_or_else(|| default_db_path(&root));
@@ -102,6 +112,32 @@ pub fn run(argv: Vec<String>) -> Result<(), String> {
                 );
             }
         }
+        "unmark" => {
+            let (target, root, json_output) =
+                parse_target_root_json_args(&args.command_args, "unmark")?;
+            let db = args.db.unwrap_or_else(|| default_db_path(&root));
+            migrate(&db)?;
+            ensure_workspace(&db, &root)?;
+            let (target_path, line) = parse_target(&target, &root)?;
+            let symbols = scan_workspace(&root)?;
+            replace_symbols(&db, &root, &symbols)?;
+            let symbol = symbol_at(&root, &target_path, line)?
+                .ok_or_else(|| format!("no symbol found at {}:{line}", target_path.display()))?;
+            mark_unreviewed(&db, &root, &symbol)?;
+            if json_output {
+                print_json(json!({
+                    "workspace": root,
+                    "unreviewed": symbol_json(&symbol),
+                }))?;
+            } else {
+                println!(
+                    "unreviewed {}:{} {}",
+                    symbol.path,
+                    symbol.start_line,
+                    symbol.display_name()
+                );
+            }
+        }
         "why-stale" => {
             let (target, root, json_output) =
                 parse_target_root_json_args(&args.command_args, "why-stale")?;
@@ -152,7 +188,8 @@ fn parse_args(argv: Vec<String>) -> Result<Args, String> {
 }
 
 fn help() -> String {
-    "usage: rtf [--db PATH] <init|scan|status|next|mark|why-stale> [args] [--json]".to_string()
+    "usage: rtf [--db PATH] <init|scan|status|next|mark|unmark|why-stale|lsp> [args] [--json]"
+        .to_string()
 }
 
 fn parse_status_args(args: &[String]) -> Result<(PathBuf, usize, bool, bool), String> {
@@ -287,11 +324,19 @@ mod tests {
             "--db".into(),
             db.display().to_string(),
             "mark".into(),
+            "app/service.rb:6".into(),
+            root.display().to_string(),
+        ])
+        .unwrap();
+        run(vec![
+            "--db".into(),
+            db.display().to_string(),
+            "mark".into(),
             "app/service.rb:2".into(),
             root.display().to_string(),
         ])
         .unwrap();
-        assert_eq!(count_status(&db, &root, Status::Reviewed), 1);
+        assert_eq!(count_status(&db, &root, Status::Reviewed), 2);
 
         fs::write(
             &source,
@@ -327,6 +372,23 @@ mod tests {
             root.display().to_string(),
         ])
         .unwrap();
+        let blocked = run(vec![
+            "--db".into(),
+            db.display().to_string(),
+            "mark".into(),
+            "src/component.tsx:5".into(),
+            root.display().to_string(),
+        ])
+        .unwrap_err();
+        assert!(blocked.contains("direct dependencies are reviewed"));
+        run(vec![
+            "--db".into(),
+            db.display().to_string(),
+            "mark".into(),
+            "src/component.tsx:1".into(),
+            root.display().to_string(),
+        ])
+        .unwrap();
         run(vec![
             "--db".into(),
             db.display().to_string(),
@@ -335,7 +397,7 @@ mod tests {
             root.display().to_string(),
         ])
         .unwrap();
-        assert_eq!(count_status(&db, &root, Status::Reviewed), 1);
+        assert_eq!(count_status(&db, &root, Status::Reviewed), 2);
 
         fs::write(
             &source,

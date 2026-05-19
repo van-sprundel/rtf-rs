@@ -1,13 +1,46 @@
 use crate::model::{ReviewItem, Status, Symbol};
-use crate::storage::{load_dependencies, load_reviews, load_symbols, save_review};
+use crate::storage::{delete_review, load_dependencies, load_reviews, load_symbols, save_review};
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 pub fn mark_reviewed(db: &Path, root: &Path, symbol: &Symbol) -> Result<(), String> {
     let symbols = load_symbols(db, root)?;
+    let reviews = load_reviews(db, root)?;
+    let dependencies_by_key = load_dependencies(db, root)?;
+    let current_hashes = symbols
+        .iter()
+        .map(|symbol| (symbol.key(), symbol.body_hash.clone()))
+        .collect::<HashMap<_, _>>();
     let dependencies = direct_dependencies(symbol, &symbols);
+    let unreviewed_dependencies = dependencies
+        .iter()
+        .filter_map(|dependency| {
+            let (status, _) =
+                review_status(dependency, &reviews, &dependencies_by_key, &current_hashes);
+            (status != Status::Reviewed).then(|| {
+                format!(
+                    "{}:{} {} is {}",
+                    dependency.path,
+                    dependency.start_line,
+                    dependency.display_name(),
+                    status.as_str()
+                )
+            })
+        })
+        .collect::<Vec<_>>();
+    if !unreviewed_dependencies.is_empty() {
+        return Err(format!(
+            "cannot mark {} reviewed until direct dependencies are reviewed: {}",
+            symbol.display_name(),
+            unreviewed_dependencies.join(", ")
+        ));
+    }
     save_review(db, root, symbol, &dependencies)
+}
+
+pub fn mark_unreviewed(db: &Path, root: &Path, symbol: &Symbol) -> Result<(), String> {
+    delete_review(db, root, &symbol.key())
 }
 
 pub fn all_review_items(db: &Path, root: &Path) -> Result<Vec<ReviewItem>, String> {

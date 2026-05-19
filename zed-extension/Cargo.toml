@@ -1,0 +1,13 @@
+[package]
+name = "rtf-rs-zed"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license = "Apache-2.0"
+
+[lib]
+path = "src/review_through_files.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+zed_extension_api.workspace = true
