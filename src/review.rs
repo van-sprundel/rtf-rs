@@ -13,22 +13,12 @@ pub fn mark_reviewed(db: &Path, root: &Path, symbol: &Symbol) -> Result<(), Stri
         .map(|symbol| (symbol.key(), symbol.body_hash.clone()))
         .collect::<HashMap<_, _>>();
     let dependencies = direct_dependencies(symbol, &symbols);
-    let unreviewed_dependencies = dependencies
-        .iter()
-        .filter_map(|dependency| {
-            let (status, _) =
-                review_status(dependency, &reviews, &dependencies_by_key, &current_hashes);
-            (status != Status::Reviewed).then(|| {
-                format!(
-                    "{}:{} {} is {}",
-                    dependency.path,
-                    dependency.start_line,
-                    dependency.display_name(),
-                    status.as_str()
-                )
-            })
-        })
-        .collect::<Vec<_>>();
+    let unreviewed_dependencies = unresolved_dependency_descriptions(
+        &dependencies,
+        &reviews,
+        &dependencies_by_key,
+        &current_hashes,
+    );
     if !unreviewed_dependencies.is_empty() {
         return Err(format!(
             "cannot mark {} reviewed until direct dependencies are reviewed: {}",
@@ -52,11 +42,18 @@ pub fn all_review_items(db: &Path, root: &Path) -> Result<Vec<ReviewItem>, Strin
         .map(|symbol| (symbol.key(), symbol.body_hash.clone()))
         .collect::<HashMap<_, _>>();
     Ok(symbols
-        .into_iter()
+        .iter()
         .map(|symbol| {
-            let (status, reason) = review_status(&symbol, &reviews, &dependencies, &by_key);
+            let (status, reason) = review_status(symbol, &reviews, &dependencies, &by_key);
+            let (status, reason) = if status == Status::Unreviewed {
+                let direct_dependencies = direct_dependencies(symbol, &symbols);
+                blocked_status(&direct_dependencies, &dependencies, &reviews, &by_key)
+                    .unwrap_or((status, reason))
+            } else {
+                (status, reason)
+            };
             ReviewItem {
-                symbol,
+                symbol: symbol.clone(),
                 status,
                 reason,
             }
@@ -68,10 +65,11 @@ pub fn print_status(db: &Path, root: &Path, limit: usize, show_all: bool) -> Res
     let (items, counts) = status_data(db, root)?;
     println!("workspace {}", root.display());
     println!(
-        "symbols {} | reviewed {} | unreviewed {} | changed {} | dependency_changed {}",
+        "symbols {} | reviewed {} | unreviewed {} | blocked {} | changed {} | dependency_changed {}",
         items.len(),
         counts.get("reviewed").copied().unwrap_or(0),
         counts.get("unreviewed").copied().unwrap_or(0),
+        counts.get("blocked").copied().unwrap_or(0),
         counts.get("changed").copied().unwrap_or(0),
         counts.get("dependency_changed").copied().unwrap_or(0),
     );
@@ -217,7 +215,7 @@ fn item_for_symbol(db: &Path, root: &Path, symbol: &Symbol) -> Result<ReviewItem
         .unwrap_or_else(|| ReviewItem {
             symbol: symbol.clone(),
             status: Status::Unreviewed,
-            reason: "never marked reviewed",
+            reason: "never marked reviewed".to_string(),
         }))
 }
 
@@ -236,23 +234,73 @@ fn review_status(
     reviews: &HashMap<String, String>,
     dependencies: &HashMap<String, Vec<(String, String)>>,
     current_hashes: &HashMap<String, String>,
-) -> (Status, &'static str) {
+) -> (Status, String) {
     let key = symbol.key();
     let Some(reviewed_hash) = reviews.get(&key) else {
-        return (Status::Unreviewed, "never marked reviewed");
+        return (Status::Unreviewed, "never marked reviewed".to_string());
     };
     if reviewed_hash != &symbol.body_hash {
-        return (Status::Changed, "symbol body changed since review");
+        return (
+            Status::Changed,
+            "symbol body changed since review".to_string(),
+        );
     }
     for (dependency_key, dependency_hash) in dependencies.get(&key).into_iter().flatten() {
         if current_hashes.get(dependency_key) != Some(dependency_hash) {
             return (
                 Status::DependencyChanged,
-                "direct dependency changed since review",
+                "direct dependency changed since review".to_string(),
             );
         }
     }
-    (Status::Reviewed, "review hash still matches")
+    (Status::Reviewed, "review hash still matches".to_string())
+}
+
+fn blocked_status(
+    direct_dependencies: &[&Symbol],
+    dependencies: &HashMap<String, Vec<(String, String)>>,
+    reviews: &HashMap<String, String>,
+    current_hashes: &HashMap<String, String>,
+) -> Option<(Status, String)> {
+    let unresolved = unresolved_dependency_descriptions(
+        direct_dependencies,
+        reviews,
+        dependencies,
+        current_hashes,
+    );
+    (!unresolved.is_empty()).then(|| {
+        (
+            Status::Blocked,
+            format!(
+                "review direct dependencies first: {}",
+                unresolved.join(", ")
+            ),
+        )
+    })
+}
+
+fn unresolved_dependency_descriptions(
+    dependencies: &[&Symbol],
+    reviews: &HashMap<String, String>,
+    dependencies_by_key: &HashMap<String, Vec<(String, String)>>,
+    current_hashes: &HashMap<String, String>,
+) -> Vec<String> {
+    dependencies
+        .iter()
+        .filter_map(|dependency| {
+            let (status, _) =
+                review_status(dependency, reviews, dependencies_by_key, current_hashes);
+            (status != Status::Reviewed).then(|| {
+                format!(
+                    "{}:{} {} is {}",
+                    dependency.path,
+                    dependency.start_line,
+                    dependency.display_name(),
+                    status.as_str()
+                )
+            })
+        })
+        .collect()
 }
 
 fn review_sort(a: &ReviewItem, b: &ReviewItem) -> std::cmp::Ordering {
@@ -274,8 +322,9 @@ fn status_priority(status: Status) -> usize {
     match status {
         Status::Changed => 0,
         Status::DependencyChanged => 1,
-        Status::Unreviewed => 2,
-        Status::Reviewed => 3,
+        Status::Blocked => 2,
+        Status::Unreviewed => 3,
+        Status::Reviewed => 4,
     }
 }
 

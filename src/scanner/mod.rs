@@ -135,6 +135,7 @@ pub fn extract_calls(text: &str) -> Vec<String> {
             if j < chars.len()
                 && (chars[j] == '(' || chars[j] == '!')
                 && !ignored.contains(name.as_str())
+                && !is_ambient_call(&name)
             {
                 calls.insert(name);
             }
@@ -143,6 +144,26 @@ pub fn extract_calls(text: &str) -> Vec<String> {
         }
     }
     calls.into_iter().collect()
+}
+
+fn is_ambient_call(name: &str) -> bool {
+    matches!(
+        name,
+        "addEventListener"
+            | "removeEventListener"
+            | "setTimeout"
+            | "clearTimeout"
+            | "setInterval"
+            | "clearInterval"
+            | "fetch"
+    ) || is_react_hook_name(name)
+}
+
+fn is_react_hook_name(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("use") else {
+        return false;
+    };
+    !rest.is_empty() && rest.chars().next().is_some_and(char::is_uppercase)
 }
 
 fn is_identifier_start(char: char) -> bool {

@@ -372,6 +372,7 @@ mod tests {
             root.display().to_string(),
         ])
         .unwrap();
+        assert_eq!(count_status(&db, &root, Status::Blocked), 1);
         let blocked = run(vec![
             "--db".into(),
             db.display().to_string(),
@@ -412,6 +413,67 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(count_status(&db, &root, Status::DependencyChanged), 1);
+    }
+
+    #[test]
+    fn local_lambdas_do_not_block_parent_review() {
+        let root = temp_root("local-lambda");
+        let source = root.join("src/local.ts");
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(
+            &source,
+            "export function parent() {\n  const helper = () => 1;\n  return helper();\n}\n",
+        )
+        .unwrap();
+        let db = root.join("state.sqlite3");
+
+        run(vec![
+            "--db".into(),
+            db.display().to_string(),
+            "scan".into(),
+            root.display().to_string(),
+        ])
+        .unwrap();
+        assert_eq!(count_status(&db, &root, Status::Blocked), 0);
+        run(vec![
+            "--db".into(),
+            db.display().to_string(),
+            "mark".into(),
+            "src/local.ts:1".into(),
+            root.display().to_string(),
+        ])
+        .unwrap();
+        assert_eq!(count_status(&db, &root, Status::Reviewed), 1);
+    }
+
+    #[test]
+    fn react_hook_calls_do_not_block_custom_hook_review() {
+        let root = temp_root("react-hooks");
+        let source = root.join("src/UserContext.jsx");
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(
+            &source,
+            "import React, { createContext, useContext, useState, useMemo } from 'react';\n\nconst UserContext = createContext(null);\n\nexport const useUser = () => useContext(UserContext);\n\nexport const UserProvider = ({ children }) => {\n  const [user, setUser] = useState(window._user);\n  const value = useMemo(() => ({ user, setUser }), [user]);\n  return <UserContext.Provider value={value}>{children}</UserContext.Provider>;\n};\n",
+        )
+        .unwrap();
+        let db = root.join("state.sqlite3");
+
+        run(vec![
+            "--db".into(),
+            db.display().to_string(),
+            "scan".into(),
+            root.display().to_string(),
+        ])
+        .unwrap();
+        run(vec![
+            "--db".into(),
+            db.display().to_string(),
+            "mark".into(),
+            "src/UserContext.jsx:5".into(),
+            root.display().to_string(),
+        ])
+        .unwrap();
+        assert_eq!(count_status(&db, &root, Status::Reviewed), 1);
     }
 
     fn temp_root(name: &str) -> PathBuf {

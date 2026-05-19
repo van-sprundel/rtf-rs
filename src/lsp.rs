@@ -202,6 +202,9 @@ impl<R: Read, W: Write> Server<R, W> {
         };
 
         let mut actions = Vec::new();
+        if item.status == Status::Blocked {
+            return Ok(Value::Array(actions));
+        }
         let (title, command, preferred) = if item.status == Status::Reviewed {
             (
                 format!("Mark unreviewed: {}", item.symbol.display_name()),
@@ -479,7 +482,7 @@ fn severity_for_status(status: Status) -> u8 {
     match status {
         Status::Reviewed => 4,
         Status::Unreviewed => 3,
-        Status::Changed | Status::DependencyChanged => 2,
+        Status::Changed | Status::DependencyChanged | Status::Blocked => 2,
     }
 }
 

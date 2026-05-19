@@ -38,13 +38,14 @@ impl Symbol {
 pub struct ReviewItem {
     pub symbol: Symbol,
     pub status: Status,
-    pub reason: &'static str,
+    pub reason: String,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Status {
     Reviewed,
     Unreviewed,
+    Blocked,
     Changed,
     DependencyChanged,
 }
@@ -54,6 +55,7 @@ impl Status {
         match self {
             Status::Reviewed => "reviewed",
             Status::Unreviewed => "unreviewed",
+            Status::Blocked => "blocked",
             Status::Changed => "changed",
             Status::DependencyChanged => "dependency_changed",
         }

@@ -50,6 +50,9 @@ pub fn scan_tree_sitter(
         let (Some(unit), Some(name)) = (unit_node, name_node) else {
             continue;
         };
+        if has_function_ancestor(unit, definition) {
+            continue;
+        }
         let snippet = &text[unit.byte_range()];
         let mut symbol = Symbol {
             project: project.to_string(),
@@ -66,6 +69,18 @@ pub fn scan_tree_sitter(
         symbols.push(symbol);
     }
     Ok(symbols)
+}
+
+fn has_function_ancestor(unit: Node, definition: &TreeSitterDefinition) -> bool {
+    let mut parent = unit.parent();
+    while let Some(node) = parent {
+        let kind = (definition.kind_from_node)(node.kind());
+        if matches!(kind, "method" | "function") {
+            return true;
+        }
+        parent = node.parent();
+    }
+    false
 }
 
 fn scope_for(unit: Node, text: &str, definition: &TreeSitterDefinition) -> String {
