@@ -1,0 +1,12 @@
+[package]
+name = "rtf-rs"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+rusqlite = { version = "0.39.0", features = ["bundled"] }
+serde_json = "1.0.149"
+tree-sitter = "0.26.8"
+tree-sitter-javascript = "0.25.0"
+tree-sitter-ruby = "0.23.1"
+tree-sitter-typescript = "0.23.2"
